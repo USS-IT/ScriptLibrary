@@ -130,8 +130,8 @@ function Get-ControlRelativeLocation {
 
 # Function to get the target address (either from dropdown or custom input)
 function Get-TargetAddress {
-    if ($comboBoxAddress.SelectedItem -eq "-- Custom Address --") {
-        $customAddr = $textBoxCustom.Text.Trim()
+    if ($script:comboBoxAddress.SelectedItem -eq "-- Custom Address --") {
+        $customAddr = $script:textBoxCustom.Text.Trim()
         if ([string]::IsNullOrWhiteSpace($customAddr)) {
             [System.Windows.Forms.MessageBox]::Show(
                 "Please enter a custom address (domain or IP).",
@@ -144,7 +144,7 @@ function Get-TargetAddress {
         return $customAddr
     }
     else {
-        return $comboBoxAddress.SelectedItem
+        return $script:comboBoxAddress.SelectedItem
     }
 }
 
@@ -152,22 +152,22 @@ function Get-TargetAddress {
 function Test-IsIPAddress {
     param ([string]$Address)
     
-    $ipPattern = '^(\d{1,3}\.){3}\d{1,3}$'
-    return $Address -match $ipPattern
+    return ($Address -as [IPAddress]) -ne $null
 }
 
 # Function to enable/disable buttons during job execution
 function Set-ButtonState {
     param([bool]$Running)
     
-    $buttonDNS.Enabled = -not $Running
-    $buttonTraceroute.Enabled = -not $Running
-    $buttonFlushDNS.Enabled = -not $Running
-    $buttonCancel.Enabled = $Running
-    $buttonSaveLog.Enabled = -not $Running
-    $comboBoxAddress.Enabled = -not $Running
-    $textBoxCustom.Enabled = -not $Running
-	$buttonAdapterInfo.Enabled = -not $Running
+    $script:buttonDNS.Enabled = -not $Running
+    $script:buttonTraceroute.Enabled = -not $Running
+	$script:buttonPing.Enabled = -not $Running
+    $script:buttonFlushDNS.Enabled = -not $Running
+    $script:buttonCancel.Enabled = $Running
+    $script:buttonSaveLog.Enabled = -not $Running
+    $script:comboBoxAddress.Enabled = -not $Running
+    $script:textBoxCustom.Enabled = -not $Running
+	$script:buttonAdapterInfo.Enabled = -not $Running
 }
 
 # -- END FUNCTIONS --
@@ -190,8 +190,12 @@ $FormMain.MaximizeBox = $false
 $marginLeft = 10
 $marginTop = 10
 $spacing = 10
-$buttonHeight = 30
+$script:buttonHeight = 30
 $labelHeight = 20
+$script:buttonWidth = 120
+
+# Named Colors
+# https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.colors?view=windowsdesktop-10.0
 
 # Row 0
 $row = 0
@@ -233,63 +237,71 @@ Add-FormControl $textBoxCustom $row
 # Row 1
 $row++
 # Create DNS Check button
-$buttonDNS = New-Object System.Windows.Forms.Button
-$buttonDNS.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonDNS.Size = New-Object System.Drawing.Size(140, $buttonHeight)
-$buttonDNS.Text = "Check DNS Servers"
-$buttonDNS.BackColor = [System.Drawing.Color]::LightBlue
-Add-FormControl $buttonDNS $row
+$script:buttonDNS = New-Object System.Windows.Forms.Button
+$script:buttonDNS.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonDNS.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonDNS.Text = "Check DNS Servers"
+$script:buttonDNS.BackColor = [System.Drawing.Color]::LightBlue
+Add-FormControl $script:buttonDNS $row
 
 # Create Traceroute button
-$buttonTraceroute = New-Object System.Windows.Forms.Button
-$buttonTraceroute.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonTraceroute.Size = New-Object System.Drawing.Size(140, $buttonHeight)
-$buttonTraceroute.Text = "Perform Traceroute"
-$buttonTraceroute.BackColor = [System.Drawing.Color]::LightGreen
-Add-FormControl $buttonTraceroute $row
+$script:buttonTraceroute = New-Object System.Windows.Forms.Button
+$script:buttonTraceroute.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonTraceroute.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonTraceroute.Text = "Traceroute"
+$script:buttonTraceroute.BackColor = [System.Drawing.Color]::LightGreen
+Add-FormControl $script:buttonTraceroute $row
+
+# Create TcpPing button
+$script:buttonPing = New-Object System.Windows.Forms.Button
+$script:buttonPing.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonPing.Text = "Ping"
+$script:buttonPing.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonPing.BackColor = [System.Drawing.Color]::Gold
+Add-FormControl $script:buttonPing $row
 
 # Create Flush DNS button
-$buttonFlushDNS = New-Object System.Windows.Forms.Button
-$buttonFlushDNS.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonFlushDNS.Size = New-Object System.Drawing.Size(100, $buttonHeight)
-$buttonFlushDNS.Text = "Flush DNS"
-$buttonFlushDNS.BackColor = [System.Drawing.Color]::LightYellow
-Add-FormControl $buttonFlushDNS $row
+$script:buttonFlushDNS = New-Object System.Windows.Forms.Button
+$script:buttonFlushDNS.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonFlushDNS.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonFlushDNS.Text = "Flush DNS"
+$script:buttonFlushDNS.BackColor = [System.Drawing.Color]::LightYellow
+Add-FormControl $script:buttonFlushDNS $row
 
 # Create Adapters button
-$buttonAdapterInfo = New-Object System.Windows.Forms.Button
-$buttonAdapterInfo.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonAdapterInfo.Size = New-Object System.Drawing.Size(120, $buttonHeight)
-$buttonAdapterInfo.Text = "Adapter Info"
-$buttonAdapterInfo.BackColor = [System.Drawing.Color]::LightBlue
-Add-FormControl $buttonAdapterInfo $row
+$script:buttonAdapterInfo = New-Object System.Windows.Forms.Button
+$script:buttonAdapterInfo.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonAdapterInfo.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonAdapterInfo.Text = "Adapter Info"
+$script:buttonAdapterInfo.BackColor = [System.Drawing.Color]::LightPink
+Add-FormControl $script:buttonAdapterInfo $row
 
 # Row 3
 $row++
 # Create Save Log button 
-$buttonSaveLog = New-Object System.Windows.Forms.Button
-$buttonSaveLog.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonSaveLog.Size = New-Object System.Drawing.Size(100, $buttonHeight)
-$buttonSaveLog.Text = "Save Log"
-$buttonSaveLog.BackColor = [System.Drawing.Color]::LightCyan
-Add-FormControl $buttonSaveLog $row
+$script:buttonSaveLog = New-Object System.Windows.Forms.Button
+$script:buttonSaveLog.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonSaveLog.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonSaveLog.Text = "Save Log"
+$script:buttonSaveLog.BackColor = [System.Drawing.Color]::LightCyan
+Add-FormControl $script:buttonSaveLog $row
 
 # Create Clear button 
-$buttonClear = New-Object System.Windows.Forms.Button
-$buttonClear.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonClear.Size = New-Object System.Drawing.Size(100, $buttonHeight)
-$buttonClear.Text = "Clear Results"
-$buttonClear.BackColor = [System.Drawing.Color]::LightCoral
-Add-FormControl $buttonClear $row
+$script:buttonClear = New-Object System.Windows.Forms.Button
+$script:buttonClear.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonClear.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonClear.Text = "Clear Results"
+$script:buttonClear.BackColor = [System.Drawing.Color]::LightCoral
+Add-FormControl $script:buttonClear $row
 
 # Create Cancel button 
-$buttonCancel = New-Object System.Windows.Forms.Button
-$buttonCancel.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
-$buttonCancel.Size = New-Object System.Drawing.Size(100, $buttonHeight)
-$buttonCancel.Text = "Cancel"
-$buttonCancel.BackColor = [System.Drawing.Color]::Orange
-$buttonCancel.Enabled = $false
-Add-FormControl $buttonCancel $row
+$script:buttonCancel = New-Object System.Windows.Forms.Button
+$script:buttonCancel.Location = Get-ControlRelativeLocation -Row $row -MarginLeft $marginLeft -MarginTop $marginTop -Spacing $spacing
+$script:buttonCancel.Size = New-Object System.Drawing.Size($script:buttonWidth, $script:buttonHeight)
+$script:buttonCancel.Text = "Cancel"
+$script:buttonCancel.BackColor = [System.Drawing.Color]::Orange
+$script:buttonCancel.Enabled = $false
+Add-FormControl $script:buttonCancel $row
 
 # Row 4
 $row++
@@ -342,8 +354,9 @@ $timer.Add_Tick({
             # Job completed or stopped
             $output = Receive-Job -Job $script:currentJob
             if ($output) {
-                $textBoxResults.AppendText($output)
-            }
+				# Strip NULs just in case
+				$textBoxResults.AppendText((($output -join '') -replace "`0", ""))
+			}
             
             if ($script:currentJob.State -eq 'Completed') {
                 $textBoxResults.AppendText("`r`n" + "=" * 80 + "`r`n")
@@ -368,7 +381,7 @@ $timer.Add_Tick({
 })
 
 # DNS Check button click event
-$buttonDNS.Add_Click({
+$script:buttonDNS.Add_Click({
     $selectedTarget = Get-TargetAddress
     if ($null -eq $selectedTarget) {
         return
@@ -500,7 +513,7 @@ $buttonDNS.Add_Click({
 })
 
 # Traceroute button click event
-$buttonTraceroute.Add_Click({
+$script:buttonTraceroute.Add_Click({
     $selectedTarget = Get-TargetAddress
     if ($null -eq $selectedTarget) {
         return
@@ -559,8 +572,304 @@ $buttonTraceroute.Add_Click({
     $timer.Start()
 })
 
+# Traceroute button click event
+$script:buttonPing.Add_Click({
+    $selectedTarget = Get-TargetAddress
+    if ($null -eq $selectedTarget) {
+        return
+    }
+    
+	# Add HTTPS port if no port is given
+	if ($selectedTarget -notlike "*:*") {
+		$selectedTarget = $selectedTarget + ":443"
+	}
+    $script:lastOperation = "Ping"
+    
+    $textBoxResults.Clear()
+    $textBoxResults.Text = "Performing TCP Ping to $selectedTarget...`r`n"
+    $textBoxResults.Text += "=" * 80 + "`r`n`r`n"
+    
+    Set-ButtonState -Running $true
+    $FormMain.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+	
+	    $script:currentJob = Start-Job -ScriptBlock {
+        param($target, $count, $warmup, $timeoutMs, $intervalMs)
+
+        # ---------- Shared statistics output ----------
+        function Write-LatencyStatistics {
+            param(
+                [System.Collections.Generic.List[double]]$Samples,
+                [int]$Sent,
+                [int]$Lost,
+                [string]$Header
+            )
+
+            $received = $Samples.Count
+            $lossPct  = if ($Sent -gt 0) { ($Lost / $Sent) * 100 } else { 0 }
+
+            Write-Output "`r`n$Header`r`n"
+            Write-Output ("  Sent = {0}, Received = {1}, Lost = {2} ({3:N1}% loss)`r`n" -f `
+                $Sent, $received, $Lost, $lossPct)
+
+            if ($received -gt 0) {
+                $stats = $Samples | Measure-Object -Minimum -Maximum -Average
+                Write-Output ("  Minimum = {0:N2}ms, Maximum = {1:N2}ms, Average = {2:N2}ms`r`n" -f `
+                    $stats.Minimum, $stats.Maximum, $stats.Average)
+
+                if ($received -gt 1) {
+                    $mean   = $stats.Average
+                    $stdDev = [Math]::Sqrt(
+                        ($Samples | ForEach-Object { [Math]::Pow($_ - $mean, 2) } |
+                         Measure-Object -Sum).Sum / ($received - 1)
+                    )
+                    Write-Output ("  Std deviation = {0:N2}ms (jitter)`r`n" -f $stdDev)
+                }
+            }
+        }
+
+        # ---------- Translate a SocketError into something a user can act on ----------
+        function Get-SocketDiagnosis {
+            param([System.Net.Sockets.SocketError]$Code)
+
+            switch ($Code) {
+                'ConnectionRefused' {
+                    "Actively refused (RST). The host is reachable and routable, but nothing is listening on this port - or the service is stopped." }
+                'TimedOut' {
+                    "No response. The SYN was silently discarded, which is the signature of a firewall or ACL filtering this port." }
+                'HostUnreachable' {
+                    "Host unreachable (ICMP type 3). A router on the path has no route to the destination." }
+                'NetworkUnreachable' {
+                    "Network unreachable. Check the local routing table and default gateway." }
+                'HostNotFound' {
+                    "Name resolution failed at connect time." }
+                default {
+                    "Socket error: $Code" }
+            }
+        }
+
+        # ---------- Resolve once, so connect timings exclude DNS ----------
+        $idx      = $target.LastIndexOf(':')
+        $hostName = $target.Substring(0, $idx)
+        $port     = [int]$target.Substring($idx + 1)
+
+        try {
+            $addr = [System.Net.Dns]::GetHostAddresses($hostName) |
+                    Where-Object { $_.AddressFamily -eq 'InterNetwork' } |
+                    Select-Object -First 1
+            if (-not $addr) { throw "No IPv4 address returned" }
+        }
+        catch {
+            Write-Output "Unable to resolve $($hostName): $($_.Exception.Message)`r`n"
+            return
+        }
+
+        $ip = $addr.IPAddressToString
+        Write-Output "TCP connect to $($ip):$port ($hostName):`r`n"
+        Write-Output "$count iterations (warmup $warmup) connecting test:`r`n`r`n"
+
+        # ---------- One TCP connect attempt ----------
+        function Invoke-TcpConnect {
+            param([System.Net.IPAddress]$Address, [int]$Port, [int]$TimeoutMs)
+
+            $timedOut  = [System.Net.Sockets.SocketError]::TimedOut
+            $genericErr = [System.Net.Sockets.SocketError]::SocketError
+
+            $client = New-Object System.Net.Sockets.TcpClient
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+                $task = $client.ConnectAsync($Address, $Port)
+
+                # WaitOne signals on ANY completion and never throws, unlike
+                # Task.Wait(), which raises AggregateException on a faulted task.
+                $signaled = ([System.IAsyncResult]$task).AsyncWaitHandle.WaitOne($TimeoutMs)
+                $sw.Stop()
+
+                if (-not $signaled) {
+                    # Still pending. Observe any later fault so it stays handled.
+                    [void]$task.ContinueWith(
+						[Action[System.Threading.Tasks.Task]]{
+							param($t) $null = $t.Exception 
+						}
+					)
+                    return [PSCustomObject]@{
+                        Success = $false
+						Ms = $null
+						Code = $timedOut
+						Local = $null
+					}
+                }
+
+                if ($task.IsFaulted) {
+                    # Reading .Exception marks it observed.
+                    $base = $task.Exception.GetBaseException()
+                    $code = if ($base -is [System.Net.Sockets.SocketException]) {
+                                $base.SocketErrorCode
+                            } else {
+                                $genericErr
+                            }
+                    return [PSCustomObject]@{
+                        Success = $false
+						Ms = $null
+						Code = $code
+						Local = $null
+					}
+                }
+
+                if ($task.IsCanceled) {
+                    return [PSCustomObject]@{
+                        Success = $false
+						Ms = $null
+						Code = $timedOut
+						Local = $null
+					}
+                }
+
+                return [PSCustomObject]@{
+                    Success = $true
+                    Ms      = $sw.Elapsed.TotalMilliseconds
+                    Code    = [System.Net.Sockets.SocketError]::Success
+                    Local   = $client.Client.LocalEndPoint.ToString()
+                }
+            }
+            catch {
+                # ConnectAsync itself can throw synchronously, e.g. on an
+                # address-family mismatch before any packet is sent.
+                $sw.Stop()
+                $code = if ($_.Exception -is [System.Net.Sockets.SocketException]) {
+                            $_.Exception.SocketErrorCode
+                        } elseif ($_.Exception.InnerException -is [System.Net.Sockets.SocketException]) {
+                            $_.Exception.InnerException.SocketErrorCode
+                        } else {
+                            $genericErr
+                        }
+                return [PSCustomObject]@{
+                    Success = $false
+					Ms = $null
+					Code = $code
+					Local = $null
+				}
+            }
+            finally {
+                $client.Close()
+                $client.Dispose()
+            }
+        }
+
+        # ---------- ICMP pass, used as a fallback ----------
+        function Invoke-IcmpTest {
+            param([System.Net.IPAddress]$Address, [int]$Count,
+                  [int]$TimeoutMs, [int]$IntervalMs)
+
+            Write-Output "`r`nFalling back to ICMP echo for $($Address.IPAddressToString):`r`n"
+            Write-Output "NOTE: ICMP latency is NOT the same measurement as TCP connect time.`r`n"
+            Write-Output "      It shows the path is alive; it does not test the service.`r`n`r`n"
+
+            $ping    = New-Object System.Net.NetworkInformation.Ping
+            $buffer  = [byte[]]@(0x61) * 32
+            $options = New-Object System.Net.NetworkInformation.PingOptions(128, $false)
+
+            $samples = New-Object System.Collections.Generic.List[double]
+            $lost = 0
+
+            try {
+                for ($i = 1; $i -le $Count; $i++) {
+                    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                    try {
+                        $reply = $ping.Send($Address, $TimeoutMs, $buffer, $options)
+                        $sw.Stop()
+
+                        if ($reply.Status -eq 'Success') {
+                            $ms = $sw.Elapsed.TotalMilliseconds
+                            $samples.Add($ms)
+                            Write-Output ("Reply from {0}: 32 bytes in {1:N2}ms TTL={2}`r`n" -f `
+                                $reply.Address, $ms, $reply.Options.Ttl)
+                        }
+                        else {
+                            $lost++
+                            Write-Output ("Ping to {0}: {1}`r`n" -f `
+                                $Address.IPAddressToString, $reply.Status)
+                        }
+                    }
+                    catch {
+                        $sw.Stop()
+						$lost++
+                        Write-Output ("Ping to {0}: {1}`r`n" -f `
+                            $Address.IPAddressToString, $_.Exception.Message)
+                    }
+
+                    if ($i -lt $Count) { Start-Sleep -Milliseconds $IntervalMs }
+                }
+            }
+            finally { $ping.Dispose() }
+
+            Write-LatencyStatistics -Samples $samples -Sent $Count -Lost $lost `
+                -Header "ICMP statistics for $($Address.IPAddressToString):"
+        }
+
+        # ---------- Warmup phase, with early bail-out ----------
+        $warmupOk   = 0
+        $lastCode   = $null
+
+        for ($i = 1; $i -le $warmup; $i++) {
+            $r = Invoke-TcpConnect -Address $addr -Port $port -TimeoutMs $timeoutMs
+            if ($r.Success) {
+                $warmupOk++
+                Write-Output ("Connecting to {0}:{1} (warmup): from {2}: {3:N2}ms`r`n" -f `
+                    $ip, $port, $r.Local, $r.Ms)
+            }
+            else {
+                $lastCode = $r.Code
+                Write-Output ("Connecting to {0}:{1} (warmup): {2}`r`n" -f $ip, $port, $r.Code)
+            }
+            Start-Sleep -Milliseconds $intervalMs
+        }
+
+        if ($warmup -gt 0 -and $warmupOk -eq 0) {
+            Write-Output "`r`n" + ("-" * 60) + "`r`n"
+            Write-Output "TCP port $port is not answering on $($ip).`r`n"
+            Write-Output "Diagnosis: $(Get-SocketDiagnosis -Code $lastCode)`r`n"
+            Write-Output ("-" * 60) + "`r`n"
+
+            Invoke-IcmpTest -Address $addr -Count $count `
+                -TimeoutMs $timeoutMs -IntervalMs $intervalMs
+            return
+        }
+
+        # ---------- Measured phase ----------
+        $samples = New-Object System.Collections.Generic.List[double]
+        $lost = 0
+
+        for ($i = 1; $i -le $count; $i++) {
+            $r = Invoke-TcpConnect -Address $addr -Port $port -TimeoutMs $timeoutMs
+            if ($r.Success) {
+                $samples.Add($r.Ms)
+                Write-Output ("Connecting to {0}:{1}: from {2}: {3:N2}ms`r`n" -f `
+                    $ip, $port, $r.Local, $r.Ms)
+            }
+            else {
+                $lost++
+                Write-Output ("Connecting to {0}:{1}: {2}`r`n" -f $ip, $port, $r.Code)
+            }
+            if ($i -lt $count) { Start-Sleep -Milliseconds $intervalMs }
+        }
+
+        Write-LatencyStatistics -Samples $samples -Sent $count -Lost $lost `
+            -Header "TCP connect statistics for $($ip):$($port):"
+
+        # Intermittent TCP failures are worth an ICMP comparison.
+        if ($lost -gt 0 -and $samples.Count -gt 0) {
+            Write-Output "`r`nIntermittent TCP failures detected - comparing against ICMP.`r`n"
+            Invoke-IcmpTest -Address $addr -Count ([Math]::Min($count, 10)) `
+                -TimeoutMs $timeoutMs -IntervalMs $intervalMs
+        }
+
+    } -ArgumentList $selectedTarget, 20, 5, 5000, 1000
+    
+    $timer.Start()
+})
+
 # Flush DNS button click event
-$buttonFlushDNS.Add_Click({
+$script:buttonFlushDNS.Add_Click({
     $result = [System.Windows.Forms.MessageBox]::Show(
         "This will flush the DNS resolver cache. Continue?",
         "Flush DNS Cache",
@@ -602,7 +911,7 @@ $buttonFlushDNS.Add_Click({
 })
 
 # Adapters button click event
-$buttonAdapterInfo.Add_Click({
+$script:buttonAdapterInfo.Add_Click({
 	$script:lastOperation = "Adapters"
     
 	$FormMain.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
@@ -660,7 +969,7 @@ $buttonAdapterInfo.Add_Click({
 })
 
 # Save Log button click event
-$buttonSaveLog.Add_Click({
+$script:buttonSaveLog.Add_Click({
     if ([string]::IsNullOrWhiteSpace($textBoxResults.Text)) {
         [System.Windows.Forms.MessageBox]::Show(
             "No log data to save. Please run a diagnostic operation first.",
@@ -712,7 +1021,7 @@ $buttonSaveLog.Add_Click({
 })
 
 # Cancel button click event
-$buttonCancel.Add_Click({
+$script:buttonCancel.Add_Click({
     if ($script:currentJob -ne $null) {
         Stop-Job -Job $script:currentJob
         $textBoxResults.AppendText("`r`n[Cancelling operation...]`r`n")
@@ -720,7 +1029,7 @@ $buttonCancel.Add_Click({
 })
 
 # Clear button click event
-$buttonClear.Add_Click({
+$script:buttonClear.Add_Click({
     $textBoxResults.Clear()
 })
 
