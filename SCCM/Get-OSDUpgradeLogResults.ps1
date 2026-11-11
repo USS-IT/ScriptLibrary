@@ -1,21 +1,24 @@
 # Exports Windows upgrade results parsed from the osdlogs folder.
 param(
 	[Parameter(Mandatory=$false)]
-    [string] $LogsDir = '\\win.ad.jhu.edu\Data\osdlogs$\USS-ECI Upgrade Win11 25H2 x64 2026.02-V1.1',
-	
+    [string[]] $LogDir = @(
+		'\\win.ad.jhu.edu\cloud\osdlogs$\USS-ECI Upgrade Win11 25H2 x64 2026.08-V1.1',
+		'\\win.ad.jhu.edu\cloud\osdlogs$\USS-ECI Upgrade Win11 25H2 x64 2026.08-V1.2'
+	),
+
 	[Parameter(Mandatory=$true)]
 	[string] $CSV
 )
 
-if (-Not (Test-Path $LogsDir) ) {
-	Write-Error "[$LogsDir] does not exist or is not accessible."
-	exit 1
-}
+$allresults = [System.Collections.ArrayList]::new()
+foreach ($dir in $LogDir) {
+	if (-Not (Test-Path $dir) ) {
+		Write-Error "[$dir] does not exist or is not accessible."
+		continue
+	}
 
-Write-Host "Searching [$LogsDir] for result directories..."
-$results = Get-ChildItem -Path (Join-Path $LogsDir '\*') -Directory |
-    ForEach-Object {
-		
+	Write-Host "Searching [$dir] for result directories..."
+	$results = Get-ChildItem -Path (Join-Path $dir '\*') -Directory | foreach {
 		try {
 			$foldername = $_.FullName -split '\\' | Select -Last 1
 			if (-Not $foldername) {
@@ -37,11 +40,16 @@ $results = Get-ChildItem -Path (Join-Path $LogsDir '\*') -Directory |
 			$logResult = $Matches[4]
 			$lastop = $null
 			$lastop_error = $null
+			$cr_error = $null
 			$upgradeStart = $null
 			$upgradeEnd = $null
 			$rollbackStart = $null
 			$rollbackEnd = $null
-			
+			$hostosversion = $null
+			$model = $null
+			$bios = $null
+			$uefica2023 = $null
+
 			$diagfp = Join-Path $_.FullName 'setupdiagresults.log'
 			if (-Not (Test-Path $diagfp )) {
 				Write-Warning "Cannot find file: [$diagfp], skipping setup file parsing with result [$logResult]"
@@ -54,7 +62,7 @@ $results = Get-ChildItem -Path (Join-Path $LogsDir '\*') -Directory |
 				if ($content -match "Error = (.+)") {
 					$lastop_error = $Matches[1]
 				}
-				if ([string]::IsNullOrEmpty($lastop) -And [string]::IsNullOrEmpty($lastop_error)) {
+				if ([string]::IsNullOrEmpty($lastop) -And [string]::IsNullOrEmpty($lastop_error) -And $logResult -match 'failure') {
 					$lastop_error = 'UNKNOWN'
 				}
 				if ($content -match "UpdateStartTime = (.+)") {
@@ -69,71 +77,173 @@ $results = Get-ChildItem -Path (Join-Path $LogsDir '\*') -Directory |
 				if ($content -match "RollbackEndTime = (.+)") {
 					$rollbackEnd = $Matches[1]
 				}
+				if ($content -match "HostOSVersion = (.+)") {
+					$hostosversion = $Matches[1]
+				}
+			}
+
+			if ($logResult -eq 'noUpg_failure') {
+				$smstslog = Join-Path $_.FullName 'smsts.log'
+				if (-Not (Test-Path $smstslog)) {
+					Write-Warning "Cannot find file: [$smstslog], skipping smsts log parsing"
+				} else {
+					# Parse the smsts.log file for keywords. We may have multiple matches.
+					$content = Get-Content $smstslog -Raw
+					if ($content -match "<\!\[LOG\[([^\]]+ validation failed\.)") {
+						$cr_error = $Matches[1]
+						Write-Host "CR Error found: [$cr_error]"
+					}
+				}
+			} else {
+				Write-Host "Log result is not 'noUpg_failure', skipping smsts log parsing"
+			}
+
+			$eventlogdir = Join-Path $_.FullName 'EventLogs'
+			if (-Not (Test-Path  $eventlogdir)) {
+				Write-Warning "Cannot find file: [$eventlogdir], skipping event log parsing"
+			} else {
+				$eventlogfp = (Get-ChildItem -Path $eventlogdir -Filter '*_UpgradeSummary_*.txt' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+				if (-Not $eventlogfp) {
+					Write-Warning "Cannot find latest Upgrade Summary file, skipping event log parsing"
+				} else {
+					# Parse the event log file for keywords.
+					$content = Get-Content $eventlogfp -Raw
+					if ($content -match "Model[^:]+: (.+)") {
+						$model = $Matches[1]
+					}
+					if ($content -match "BIOS[^:]+: (.+)") {
+						$bios = $Matches[1]
+					}
+					if ($content -match "UEFICA2023[^:]+: (.+)") {
+						$uefica2023 = $Matches[1]
+					}
+					if ($content -match "OS[^:]+: Microsoft Windows 11 Enterprise Build (\d+)" -And $Matches[1] -ne $null) {
+						$finalosversion = [int]$Matches[1]
+					}
+				}
 			}
 			
-			[PSCustomObject] @{
+
+			$o = [PSCustomObject] @{
 				'System' = $systemName
 				'Result' = $logResult
 				'Date' = $logDate
 				'Time' = $logTime
 				'Error' = $lastop_error
 				'Last Op before Error' = $lastop
+				'CR Error' = $cr_error
 				'Upgrade Start Time' = $upgradeStart
 				'Upgrade End Time' = $upgradeEnd
 				'Rollback Start Time' = $rollbackStart
 				'Rollback End Time' = $rollbackEnd
+				'Host OS' = $hostosversion
+				'Final OS' = $finalosversion
+				'Model' = $model
+				'BIOS Version' = $bios
+				'UEFICA2023 Status' = $uefica2023
 				'Log Path' = $_.FullName
 			}
+			[void]$allresults.Add($o)
 		} else {
 			Write-Warning "Problem parsing folder name [$foldername] for [$($_.FullName)]"
 		}
-    }
+	}
+}
 
-if (-Not $results -Or $results.Count -eq 0) {
+if (-Not $allresults -Or $allresults.Count -eq 0) {
 	Write-Host "** No results to export."
 } else {
-	Write-Host "** Exporting $($results.Count) results to [$CSV]..."
-	# First sort by date & time.
-	$sorted = @($results | Sort-Object Date, Time)
+	Write-Host "** Exporting $($allresults.Count) results to [$CSV]..."
+
+	# Sort by date & time.
+	$sorted = @($allresults | Sort-Object Date, Time)
+	$total  = $sorted.Count
+
+	# Pass 1: attempt # per row (parallel array, no reference-keyed hashtable)
+	# and whether each system has any success.
+	$sysInfo     = @{}
+	$successfulUpgrades = 0
+	$rollbacks = 0
+	$rollbacksWithSuccess = 0
+	$alreadyUpgraded = 0
+
+	for ($i = 0; $i -lt $total; $i++) {
+		$row = $sorted[$i]
+		$sys = $row.System
+
+		if (-not $sysInfo.ContainsKey($sys)) { $sysInfo[$sys] = @{ Count = 0 } }
+
+		$n = 1 + [int]$sysInfo[$sys].Count     # missing key -> $null -> 0
+		$sysInfo[$sys].Count = $n
+
+		if ($row.Result -eq 'upgrade_success') { 
+			$sysInfo[$sys].hasSuccess = $true
+		} elseif ($row.Result -match 'rollback') {
+			$sysInfo[$sys].hasRollback = $true
+		} elseif ($row.Result -eq 'noUpg_failure') {
+			$sysInfo[$sys].hasNoUpgFailure = $true
+		}
+		if ($sysInfo[$sys].LastBuild -eq $null -Or
+			($row.'Final OS' -ne $null -And 
+			$row.'Final OS' -gt $sysInfo[$sys].LastBuild)
+		) {
+			$sysInfo[$sys].LastBuild = $row.'Final OS'
+		}
+	}
+
+	foreach ($sys in $sysInfo.Keys) {
+		if ($sysInfo[$sys].hasRollback) {
+			$rollbacks++
+		}
+		if ($sysInfo[$sys].hasSuccess) {
+			$successfulUpgrades++
+		}
+		if ($sysInfo[$sys].hasRollback -And -Not $sysInfo[$sys].hasSuccess) {
+			$rollbacksWithSuccess++
+		}
+		if ($sysInfo[$sys].LastBuild -is [int] -And 
+			$sysInfo[$sys].hasNoUpgFailure -And 
+			-Not [bool]$sysInfo[$sys].hasSuccess -And 
+			$sysInfo[$sys].LastBuild -ge 26200) {
+			$alreadyUpgraded++
+		}
+	}
+
+	# Pass 2: build output objects directly.
+	$output = for ($i = 0; $i -lt $total; $i++) {
+		$row = $sorted[$i]
+		[pscustomobject][ordered]@{
+			'System'               = $row.System
+			'Result'               = $row.Result
+			'Date'                 = $row.Date
+			'Time'                 = $row.Time
+			'Eventual Success'     = if ($row.Result -ne 'upgrade_success') { [bool]$sysInfo[$row.System].hasSuccess } else { '' }
+			'Attempt'              = [int]$sysInfo[$row.System].Count
+			'Error'                = $row.Error
+			'Last Op before Error' = $row.'Last Op before Error'
+			'CR Error'             = $row.'CR Error'
+			'Upgrade Start Time'   = $row.'Upgrade Start Time'
+			'Upgrade End Time'     = $row.'Upgrade End Time'
+			'Rollback Start Time'  = $row.'Rollback Start Time'
+			'Rollback End Time'    = $row.'Rollback End Time'
+			'Host OS'              = $row.'Host OS'
+			'Final OS'             = $row.'Final OS'
+			'Model'                = $row.Model
+			'BIOS Version'         = $row.'BIOS Version'
+			'UEFICA2023 Status'    = $row.'UEFICA2023 Status'
+			'Log Path'             = $row.'Log Path'
+		}
+	}
 	
-	# Add whether any items later upgraded successfully and attempt #.
-	# Iterating $sorted preserves Date/Time order within each group automatically.
-	$sysResults = @{}
-	foreach ($row in $sorted) {
-		if (-not $sysResults.ContainsKey($row.System)) {
-			$sysResults[$row.System] = [System.Collections.ArrayList]::new()
-		}
-		[void]$sysResults[$row.System].Add($row)
-	}
+	Write-Host "** Exporting results to [$CSV]..."
+	$output | Export-CSV -NoTypeInformation $CSV
 
-	# Exits early on first success hit — no redundant scanning per row later.
-	$hasSuccess = @{}
-	foreach ($sys in $sysResults.Keys) {
-		$hasSuccess[$sys] = $false
-		foreach ($row in $sysResults[$sys]) {
-			if ($row.Result -eq 'upgrade_success') {
-				$hasSuccess[$sys] = $true
-				break
-			}
-		}
-	}
+	$sysCount = $sysInfo.Keys.Count
 
-	# Uses object reference as hashtable key.
-	$attemptLookup = [System.Collections.Hashtable]::new($sorted.Count)
-	foreach ($sys in $sysResults.Keys) {
-		$group = $sysResults[$sys]
-		for ($i = 0; $i -lt $group.Count; $i++) {
-			$attemptLookup[$group[$i]] = $i + 1
-		}
-	}
-
-	$sorted |
-		Select-Object 'System', 'Result', 'Date', 'Time',
-			@{N = 'Eventual Success'; E = {
-				if ($_.Result -ne 'upgrade_success') { $hasSuccess[$_.System] } else { '' }
-			}},
-			@{N = 'Attempt'; E = { $attemptLookup[$_] }},
-			'Error', 'Last Op before Error', 'Upgrade Start Time', 'Upgrade End Time',
-			'Rollback Start Time', 'Rollback End Time', 'Log Path' |
-		Export-CSV -NoTypeInformation $CSV
+	Write-Host "**"
+	Write-Host "** Summary"
+	Write-Host "Total unique systems: $sysCount"
+	Write-Host "Successful Upgrades: $(($output | Where-Object { [bool]$sysInfo[$_.System].hasSuccess } | Measure-Object).Count)"
+	Write-Host "Rollbacks: $(($output | Where-Object { [bool]$sysInfo[$_.System].hasRollback } | Measure-Object).Count)"
+	Write-Host "Rollbacks with Eventual Success: $(($output | Where-Object { [bool]$sysInfo[$_.System].hasRollback -And -Not [bool]$sysInfo[$_.System].hasSuccess } | Measure-Object).Count)"
 }
