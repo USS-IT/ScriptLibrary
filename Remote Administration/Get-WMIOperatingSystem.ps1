@@ -24,5 +24,5 @@ If((Test-Connection -ComputerName $comp -Count 1 -Quiet) -Or (Test-Connection -C
 } else {
 	Write-Warning "[$comp] did not respond to any ping attempts, querying anyway..."
 }
-Get-WmiObject -Class Win32_OperatingSystem -ComputerName $comp | Select PSComputerName, Caption, OSArchitecture, Version, BuildNumber, @{N="EOL Version"; Expression={ $EOLVER }}, @{N="Windows End of Life"; Expression={ $_.BuildNumber -le $EOLVER }}
+Get-CimInstance -Class Win32_OperatingSystem -ComputerName $comp | Select PSComputerName, Caption, OSArchitecture, Version, BuildNumber, @{N="EOL Version"; Expression={ $EOLVER }}, @{N="Windows End of Life"; Expression={ $_.BuildNumber -le $EOLVER }}
 Read-Host "Press enter to exit" | Out-Null

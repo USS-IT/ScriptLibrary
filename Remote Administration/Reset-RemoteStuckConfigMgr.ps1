@@ -39,20 +39,17 @@ if ([string]::IsNullOrWhitespace($ComputerName)) {
 	if ($doPingSuccessContinue -eq "Y") {
 		# Use WMI to check for all requests
 		# CCM_ExecutionRequestEx should also include CCM_TSExecutionRequest
-		$results=(Get-CIMInstance -ComputerName $ComputerName -Namespace root\ccm\SoftMgmtAgent -Class CCM_ExecutionRequestEx -Filter "CompletionState = 'Failure'")
+		$session = New-CimSession -ComputerName $ComputerName
+		$results = Get-CimInstance -CimSession $session -Namespace root\ccm\SoftMgmtAgent `
+			-Class CCM_ExecutionRequestEx -Filter "CompletionState = 'Failure'"
 		if (($results | Measure).Count -le 0) {
 			Write-Host "** No failed requests found on [$ComputerName]"
 		} else {
-			Write-Host "** Possible failed requests found on [$ComputerName]"
-			# Output results
 			$results | Select ContentID, ProgramID, @{N="IsTS"; Expression={ $_.__CLASS -eq "CCM_TSExecutionRequest"}}, @{N="ReceivedTime"; Expression={[System.Management.ManagementDateTimeConverter]::ToDateTime($_.ReceivedTime)}}, RunningState, State, CompletionState | ft
 			$ignoreState = Read-Host "Reset all failed tasks regardless of completed state? (N/Y)"
-			foreach($owmi in $results) {
-				$cid = $owmi.ContentID
-				# Open requests that are still pending with State 'Completed' are most likely stuck
+			foreach ($owmi in $results) {
 				if ($owmi.State -eq 'Completed' -Or $ignoreState -eq "Y") {
-					$owmi.Delete()
-					Write-Host "** Deleting stalled request [$cid] on [$ComputerName]..."
+					Remove-CimInstance -InputObject $owmi -CimSession $session
 					$doRestartService = $true
 				}
 			}
@@ -82,6 +79,8 @@ if ([string]::IsNullOrWhitespace($ComputerName)) {
 		} else {
 			Write-Host "** No results match criteria, nothing to do"
 		}
+
+		Remove-CimSession $session
 	}
 }
 
