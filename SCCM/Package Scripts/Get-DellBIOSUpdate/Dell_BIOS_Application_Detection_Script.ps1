@@ -26,6 +26,120 @@ Non-zero value   | Not empty             | Empty                 | Failure      
 Non-zero value   | Not empty             | Not empty             | Failure       | Unknown
 #>
 
+# -- START CONFIGURATION --
+$script:_TEMPDIR = "$env:windir\Temp\DellBIOSUpdate"
+# -- END CONFIGURATION --
+
+# -- START FUNCTIONS --
+function Invoke-WebRequestDownload {
+	<#
+		.SYNOPSIS
+		Downloads a file with error-handling and retries
+		
+		.DESCRIPTION
+		Downloads a file with error-handling and retries
+		
+		.PARAMETER Uri
+		Uri path to web resource to download
+		
+		.PARAMETER OutFile
+		Path for output file
+		
+		.PARAMETER MaxRetries
+		Maximum number of retries on supported errors. Default is 5.
+		
+		.PARAMETER RetryDelaySeconds
+		Number of seconds to sleep between attempts. Default is 3.
+		
+		.PARAMETER UseExponentialBackoff
+		If set, increase delay exponentially based on number of attempts.
+		
+		.OUTPUTS
+		Path to output file if successful
+		
+		.NOTES
+		Retries on invalid status codes, 408, 429, or >= 500
+	#>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Uri,
+
+        [Parameter(Mandatory)]
+        [string]$OutFile,
+		
+		[Parameter(Mandatory=$false)]
+		[ValidateRange(0, [int]::MaxValue)]
+        [int]$MaxRetries = 5,
+		
+		[Parameter(Mandatory=$false)]
+		[ValidateRange(0, [int]::MaxValue)]
+        [int]$RetryDelaySeconds = 3,
+
+		[Parameter(Mandatory=$false)]
+        [switch]$UseExponentialBackoff
+    )
+
+    $attempt = 0
+
+    while ($attempt -lt $MaxRetries -Or $MaxRetries -eq 0) {
+        try {
+            $attempt++
+
+            Write-Verbose "Attempt $attempt - Downloading [$Uri]"
+
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing -ErrorAction Stop
+
+			if (!(Test-Path $OutFile)) { 
+				Write-Error "[$OutFile] not found after download"
+				throw
+			}
+			
+            # Success
+            Write-Verbose "Download to [$OutFile] succeeded"
+			
+			return
+        }
+        catch {
+            $isLastAttempt = ($attempt -ge $MaxRetries)
+
+            # Extract useful error info
+            $message = $_.Exception.Message
+
+            Write-Warning "Attempt $attempt failed: $message"
+
+            # Optional: only retry transient HTTP errors
+            $statusCode = $null
+            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+                $statusCode = [int]$_.Exception.Response.StatusCode
+            }
+
+            $retryable =
+                -not $statusCode -or               # network/DNS/etc
+                ($statusCode -ge 500) -or         # server errors
+                ($statusCode -in 408,429)         # timeout / throttling
+
+            if (-not $retryable -or $isLastAttempt) {
+                break
+            }
+
+            # Delay logic
+            if ($UseExponentialBackoff) {
+                $delay = [math]::Pow($RetryDelaySeconds, $attempts)
+            }
+            else {
+                $delay = $RetryDelaySeconds
+            }
+
+            Write-Verbose "Retrying in $delay seconds..."
+            Start-Sleep -Seconds $delay
+        }
+    }
+	
+	Write-Error "Download failed after $attempt attempts."
+    throw
+}
+
 # -- START FUNCTIONS --
 function Get-DellSupportedModels {
 	<#
@@ -163,11 +277,12 @@ function Check-DellBIOSUpdate {
 # -- END FUNCTIONS --
 
 try {
-    if (Check-DellBIOSUpdate -eq $null) {
+	$availablebios = Check-DellBIOSUpdate
+	if ($availablebios -ne $null) {
       Write-Host "No Dell BIOS update available."
     }
 } catch {
-	[System.Environment]::Exit(1)
+	exit 1
 }
 
-[System.Environment]::Exit(0)
+exit 0
