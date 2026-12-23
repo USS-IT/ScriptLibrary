@@ -8,8 +8,11 @@
 	.PARAMETER NotificationLogPath
 	Path to the local log file to store the notifications. Defaults to OSDFailure_Notifications.log in _SMSTSLogPath.
 	
-    .PARAMETER PopupTimeout
-	Timeout on the pop-up shown at the end if any errors are detected. Default is 0 (never expire).
+  	.PARAMETER PopupTimeout
+	Timeout on the pop-up shown at the end if any errors are detected. Default is 0 (never expire). 
+
+	.PARAMETER PopupNonFatalTimeout
+	Timeout on the pop-up shown at the end if any errors are detected but the task sequence did not fail. Default is 3600 (1 hour).
 
 	.PARAMETER DisablePopup
 	Don't show a pop-up message when errors are detected.
@@ -23,20 +26,25 @@
 	.PARAMETER EmailSmtp
 	Override the default email server of smtp.johnshopkins.edu.
 	
-    .NOTES
-	Author: mcarras8
+	.PARAMETER Domain
+	Expected joined domain. Defaults to win.ad.jhu.edu.
+
+  	.NOTES
+	Author: Matt Carras (mcarras8)
 	
 	--Custom configurable TS Variables used--
 	Email notifications: XOSDNotifyEmail or XOSDNotifyEmailChoice (in that order)
-	Ping Address: XCheckNetAddress or "google.com"
 #>
 param(
-    [Parameter(Mandatory=$false)]
+  [Parameter(Mandatory=$false)]
 	[string]$NotificationLogPath="OSDTS_Notifications.log",
 	
-    [Parameter(Mandatory=$false)]
+  [Parameter(Mandatory=$false)]
 	[int]$PopupTimeout=0,
-	
+
+	[Parameter(Mandatory=$false)]
+	[int]$PopupNonFatalTimeout=3600,
+
 	[Parameter(Mandatory=$false)]
 	[switch]$DisablePopup,
 
@@ -47,16 +55,49 @@ param(
 	[string]$EmailSender='USS IT Services <ussitservices@jhu.edu>',
 	
 	[Parameter(Mandatory=$false)]
-	[string]$EmailSmtp='smtp.johnshopkins.edu'
+	[string]$EmailSmtp='smtp.johnshopkins.edu',
+
+  	[Parameter(Mandatory=$false)]
+	[string]$Domain = 'win.ad.jhu.edu'
 )
 
-try {
-	$tsenv = New-Object -ComObject Microsoft.SMS.TSEnvironment
-	$logpath = $tsenv.Value("_SMSTSLogPath")
-	$logfile = $logpath + "\smsts.log"
-} catch {
-	throw $_
+# -- FUNCTIONS START --
+<#
+	.SYNOPSIS
+	Tests internet connectivity using Microsoft Connect Test.
+
+	.DESCRIPTION
+	Tests internet connectivity using Microsoft Connect Test, retrying up to a specified number of times.
+
+	.PARAMETER Attempts
+	The number of times to attempt the connection.
+
+	.PARAMETER DelaySeconds
+	The number of seconds to wait between attempts.
+#>
+function Test-InternetAccess {
+   param(
+        [int]$Attempts = 3,
+        [int]$DelaySeconds = 5
+    )
+
+    for ($i = 0; $i -lt $Attempts; $i++) {
+        try {
+            $r = Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' `
+                     -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0 -ErrorAction Stop
+            if ($r.StatusCode -eq 200 -and $r.Content.Trim() -eq 'Microsoft Connect Test') {
+               return $true
+            }
+         }
+         catch {
+            # redirect (treated as error with MaxRedirection 0), timeout, DNS failure, etc.
+         }
+        Start-Sleep -Seconds $DelaySeconds
+    }
+    
+    return $false
 }
+# -- FUNCTIONS END --
 
 if ($NotificationLogPath -notlike '*\*') {
 	$_notificationLogPath = "${logpath}\${NotificationLogPath}"
@@ -64,6 +105,16 @@ if ($NotificationLogPath -notlike '*\*') {
 	$_notificationLogPath = $NotificationLogPath
 }
 Start-Transcript -Path $_notificationLogPath -Force
+
+try {
+	$tsenv = New-Object -ComObject Microsoft.SMS.TSEnvironment
+	$logpath = $tsenv.Value("_SMSTSLogPath")
+	$logfile = $logpath + "\smsts.log"
+} catch {
+	Write-Error $_
+	Stop-Transcript | Out-Null
+	[System.Environment]::Exit(-1)
+}
 
 # Check logfile for errors.
 $errmsgs = @()
@@ -76,17 +127,8 @@ Select-String -Path $logfile "<\!\[LOG\[(Failed to run the action:[^\]]+)]" -All
 }
 
 # Check for internet connectivity.
-# Set this TSVar to "false" if we want to skip checking internet connectivity.
-$addr = $tsenv.Value("XCheckNetAddress")
-if([string]::IsNullOrWhitespace($addr)) {
-	$addr = "google.com"
-}
-if ($addr -ne "false" -And -Not (
-	(Test-Connection -ComputerName $addr -Count 1 -Quiet) -Or 
-	(Test-Connection -ComputerName $addr -Count 1 -Quiet) -Or 
-	(Test-Connection -ComputerName $addr -Count 1 -Quiet))
-) {
-	$errmsgs += @("* Cannot reach [$addr]. System may be missing MAC registration.")
+if (-Not (Test-InternetAccess)) {
+	$errmsgs += @("* MS Connect Test failed. System may be missing MAC registration.")
 	$errorCount++
 }
 
@@ -121,6 +163,17 @@ try {
 		if ($internetDate -is [DateTime]) {
 			$runTimeHours = [math]::Round(($internetDate - $xosdruntimestart).TotalHours, 2)
 		}
+	}
+} catch {
+	Write-Error $_
+}
+
+# Show an error if computer isn't domain joined.
+try {
+	$cs = Get-CimInstance Win32_ComputerSystem
+	if ($_smstsinwinpe -ne "true" -And -Not [string]::IsNullOrEmpty($Domain) -And (-not $cs.PartOfDomain -or $cs.Domain -ne $Domain)) {
+		$errmsgs += @("* Computer not joined to domain [$Domain]. PartOfDomain=[$($cs.PartOfDomain)], Domain=[$($cs.Domain)].")
+		$errorCount++
 	}
 } catch {
 	Write-Error $_
@@ -180,7 +233,19 @@ if (-Not $DisableEmail) {
 			if ($runtimeHours) {
 				$body += "`r`n`r`nTotal Runtime Hours: $runtimeHours"
 			}
-			if ($XTBDCustomDrivers -Or $XInstallSoftwareUpdates) {
+		} else {
+			if ($osdstatus -eq "Failure") {
+				$emailSubject = "Imaging Failure for $systemName"
+				$emailPriority = "High"
+			} else {
+				$emailSubject = "Imaging Partial Success for $systemName"
+			}
+			$_smtspackagename = $tsenv.Value("_SMSTSPackageName")
+			$osdlogpath = ('{0}\{1}' -f '\\win.ad.jhu.edu\Data\osdlogs$', $_smtspackagename)
+			$body = $emailSubject + ".`r`n" + $errmsgs + "`r`n`r`nSystem Name: " + $systemName + "`r`nLog Path: " + $osdlogpath
+		}
+		
+		if (($XTBDCustomDrivers -Or $XInstallSoftwareUpdates) -And $osdstatus -ne "Failure") {
 				$body += "`r`n"
 				$etaStart = 0
 				$etaEnd = 0
@@ -195,15 +260,8 @@ if (-Not $DisableEmail) {
 					$etaEnd += 1.5
 				}
 				$body += "`r`nThe task sequence will continue on to updating drivers or software updates. You should receive another email after all steps have been completed. Please note these steps are optional.`r`n`r`nEstimated time to final completion: $etaStart to $etaEnd hours"
-			}
-		} else {
-			$_smtspackagename = $tsenv.Value("_SMSTSPackageName")
-			$osdlogpath = ('{0}\{1}' -f '\\win.ad.jhu.edu\Data\osdlogs$', $_smtspackagename)
-			$emailSubject = "Imaging Failure for $systemName"
-			$emailPriority = "High"
-			$body = $emailSubject + ".`r`n" + $errmsgs + "`r`n`r`nSystem Name: " + $systemName + "`r`nLog Path: " + $osdlogpath
 		}
-			  
+
 		$emailParams = @{
 			From = $EmailSender
 			To = $emailTo
@@ -221,14 +279,19 @@ if (-Not $DisableEmail) {
 		} catch {
 			Write-Error $_
 		}
+	} else {
+		Write-Warning "Email not sent. Invalid email address [$emailTo] or sender [$EmailSender]."
 	}
+} else {
+	Write-Host "Email notification disabled."
 }
 
 # Log all the errors and warnings.
 try {
-	$currentIP = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1 | Get-NetIPAddress -AddressFamily IPv4).IPAddress
+    $currentIP = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1 | Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop).IPAddress
 } catch {
 	Write-Error $_
+	$currentIP = "UNKNOWN"
 }
 Write-Host "System Final Name: $systemName"
 Write-Host "OSDStatus: $osdstatus"
@@ -285,8 +348,12 @@ if ($errorCount -gt 0 -Or $osdstatus -eq "Failure") {
 
 # If we have any actual errors then display a pop-up as well.
 if ($errorCount -gt 0 -And -Not $DisablePopup) {
-  $wshell = New-Object -ComObject Wscript.Shell
-  $wshell.Popup($errmsgs, $PopupTimeout, "Task Sequence Errors - $errorCount", 16+4096)
+	$_popupTimeout = $PopupTimeout
+	if ($osdstatus -ne "Failure") {
+		$_popupTimeout = $PopupNonFatalTimeout
+	}
+	$wshell = New-Object -ComObject Wscript.Shell
+	$wshell.Popup($errmsgs, $_popupTimeout, "Task Sequence Errors - $errorCount", 16+4096)
 }
 
 Stop-Transcript | Out-Null
