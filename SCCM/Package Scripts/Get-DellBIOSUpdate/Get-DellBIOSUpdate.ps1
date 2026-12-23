@@ -14,29 +14,32 @@
 	.PARAMETER Download
 	Downloads the BIOS update if it's an update.
 	
-	.PARAMETER DownloadSKU
-	Downloads the latest available BIOS update for the given SKU.
+	.PARAMETER SKU
+	Downloads or checks the latest available BIOS update for the given SKU(s).
 	
-	.PARAMETER DownloadCSV
-	Downloads latest available BIOS updates for SKUs in the given CSV file with headers "SKU","Path". If Path is empty, uses TempDir.
+	.PARAMETER InputCSV
+	Downloads or checks the latest available BIOS updates for SKUs in the given CSV file with headers "SKU" (Check) or "SKU","Path" (Download). If Path is empty, uses TempDir.
 	
+	.PARAMETER OutputCSV
+	Outputs the results of the check to a CSV file with headers "SKU","Model","CurrentVersion","LatestVersion","UpdateAvailable","DownloadPath"
+
+	.PARAMETER ForceDownload
+	Force download the BIOS update even if the file already exists in the given path.
+
 	.PARAMETER SkipPowerCheck
 	Skips the AC Power check when installing BIOSes.
 	
 	.PARAMETER BIOSPassword
-	BIOS password for the install package, if needed
-	
+	BIOS password for the install package, if needed.
+
 	.PARAMETER Path
 	Optional directory path to download the BIOS update if -Download or -DownloadSKU is given. Defaults to TempDir.
 	
 	.PARAMETER TempDir
-	Directory to use for temporary files. Will create directory if not found. Default is $env:TEMP\Get-DellBIOSUpdate
+	Directory to use for temporary files. Will create directory if not found. Default is $env:TEMP\DellBIOSUpdate
 	
 	.PARAMETER LogDir
 	Directory to store / look for log files. Will create directory if not found. Defaults to C:\Dell\Logs
-	
-	.PARAMETER LogLevel
-	Level of console logging.
 	
 	.OUTPUTS
 	Exit code 0 - Check: No BIOS update available. Download: Successful. Install: update was successful but no restart is required (should not happen).
@@ -45,8 +48,8 @@
 	Exit code -1 - Install: package install was unsuccessful.
 	Exit code -2 - Install: Not a Dell system.
 	Exit code -3 - Install: No AC power detected, and -SkipPowerCheck not given.
-	Exit code -4 - DownloadCSV: Error importing CSV.
-	Exit code -9 - Function thrown error. For -DownloadCSV, this may include any one of the download attempts.
+	Exit code -4 - InputCSV: Error importing CSV.
+	Exit code -9 - Function thrown error. For -InputCSV, this may include any one of the check or download attempts.
 	Exit code -10 - Uncaught or unexpected error
 	All other exit codes - Install: Returned from BIOS Dell Update Package (see notes)
 	
@@ -54,13 +57,14 @@
 	Get-DellBIOSUpdate.ps1 -Install
 	
 	.NOTES
-	Author: Matt Carras (mcarras8) 6-17-26
+	Author: Matt Carras (mcarras8)
+	Created: 6-17-26
 	
 	Some code copied from https://github.com/gwblok/garytown/blob/master/hardware/Dell/CommandUpdate/EMPS/Dell-EMPS.ps1
 	
 	In task sequences, you can check for exit codes using _SMSTSLastActionRetCode immediately after calling the PowerShell script and adding 1 to the success values.
 	
-	Use -DownloadCSV to download updates for multiple known Dell SKUs. You can lookup a system's SKU with (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber.
+	Use -InputCSV to download updates for multiple known Dell SKUs. You can lookup a system's SKU with (Get-CimInstance -ClassName Win32_ComputerSystem).SystemSKUNumber.
 	The CSV should have headers "SKU","Path", where Path is an optional download directory path. If Path is empty, it defaults to TempDir.
 	
 	Dell BIOS Update Package Exit Code
@@ -101,55 +105,64 @@
 
 [CmdletBinding(DefaultParameterSetName = 'Check')]
 param( 
-	[Parameter(ParameterSetName = 'Check')]
+	[Parameter(Mandatory = $true, ParameterSetName = 'Check')]
 	[switch] $Check,
 	
-	[Parameter(ParameterSetName = 'Install')]
+	[Parameter(Mandatory = $true, ParameterSetName = 'Install')]
 	[switch] $Install,
 	
-	[Parameter(ParameterSetName = 'Download')]
+	[Parameter(Mandatory = $true, ParameterSetName = 'Download')]
 	[switch] $Download,
 	
-	[Parameter(ParameterSetName = 'DownloadSKU')]
-	[string] $DownloadSKU,
+	[Parameter(ParameterSetName = 'Check')]
+	[Parameter(ParameterSetName = 'Download')]
+	[string[]] $SKU,
 	
-	[Parameter(ParameterSetName = 'DownloadCSV')]
-	[string] $DownloadCSV,
+	[Parameter(ParameterSetName = 'Check')]
+	[Parameter(ParameterSetName = 'Download')]
+	[string] $InputCSV,
+
+	[Parameter(ParameterSetName = 'Check')]
+	[Parameter(ParameterSetName = 'Download')]
+	[string] $OutputCSV,
 	
+	[Parameter(ParameterSetName = 'Install')]
+	[Parameter(ParameterSetName = 'Download')]
+	[switch] $ForceDownload,
+
 	[Parameter(ParameterSetName = 'Install')]
 	[switch] $SkipPowerCheck,
 	
 	[Parameter(ParameterSetName = 'Install')]
 	[string] $BIOSPassword,
-	
+
+	[Parameter(ParameterSetName = 'Install')]
 	[Parameter(ParameterSetName = 'Download')]
-	[Parameter(ParameterSetName = 'DownloadSKU')]
 	[string] $Path,
 	
 	[Parameter(ParameterSetName = 'Install')]
 	[Parameter(ParameterSetName = 'Download')]
 	[Parameter(ParameterSetName = 'Check')]
-	[Parameter(ParameterSetName = 'DownloadSKU')]
-	[Parameter(ParameterSetName = 'DownloadCSV')]
 	[string] $TempDir,
 	
 	[Parameter(ParameterSetName = 'Install')]
 	[Parameter(ParameterSetName = 'Download')]
 	[Parameter(ParameterSetName = 'Check')]
-	[Parameter(ParameterSetName = 'DownloadSKU')]
-	[Parameter(ParameterSetName = 'DownloadCSV')]
 	[AllowEmptyString()]
-	[string] $LogDir = "C:\Dell\Logs",
-	
-	[Parameter(ParameterSetName = 'Install')]
-	[Parameter(ParameterSetName = 'Download')]
-	[Parameter(ParameterSetName = 'Check')]
-	[Parameter(ParameterSetName = 'DownloadSKU')]
-	[Parameter(ParameterSetName = 'DownloadCSV')]
-	[int] $LogLevel = 0
+	[string] $LogDir = "C:\Dell\Logs"
 )
 
-# -- START FUNCTIONS --
+# Additonal parameter validation
+if ($SKU -ne $null -And $InputCSV -ne $null) {
+	Write-Error "Cannot use both -SKU and -InputCSV parameters"
+	throw
+}
+if ($Check -And $SKU -ne $null -And [string]::IsNullOrEmpty($OutputCSV)) {
+	Write-Error "OutputCSV is required when checking for BIOS updates"
+	throw
+}
+
+# -- START HELPER FUNCTIONS --
 function Invoke-WebRequestDownload {
 	<#
 		.SYNOPSIS
@@ -387,7 +400,7 @@ function Find-DellBIOSUpdate {
 		try {
 			$DellSKUObjs = Get-DellSupportedModels
 		} catch {
-			Write-Error $_
+			Write-Error "Error Getting Dell Supported Models: $($_.Exception.Message)"
 			throw
 		}
 		
@@ -435,7 +448,10 @@ function Find-DellBIOSUpdate {
 			}
 		}
 		
-		$NewestBIOSAvailable = $XMLIndexCAB.Manifest.SoftwareComponent | Where-Object {$_.ComponentType.value -eq "BIOS" -And -Not [string]::IsNullOrWhitespace($_.Path)} | Select Path,@{N="BIOSVersion"; E={ [Version]$_.vendorVersion }} | Sort -Descending BIOSVersion | Select -First 1
+		$NewestBIOSAvailable = $XMLIndexCAB.Manifest.SoftwareComponent | 
+		Where-Object { $_.ComponentType.value -eq "BIOS" -And -Not [string]::IsNullOrWhitespace($_.Path) } | 
+			Select Path,@{N="BIOSVersion"; E={ [Version]$_.vendorVersion }} | 
+			Sort -Descending BIOSVersion | Select -First 1
 		
 		# Save to cache
 		if ($script:_CachedBIOSUpdates -isnot [hashtable]) {
@@ -490,7 +506,7 @@ function Check-DellBIOSUpdate {
 		}
 		$NewestBIOSAvailable = Find-DellBIOSUpdate @Params -Verbose:$VerbosePreference
 	} catch {
-		Write-Error $_
+		Write-Error "Error Checking Dell BIOS Updates: $($_.Exception.Message)"
 		return -1
 	}
 	
@@ -526,6 +542,9 @@ function Download-DellBIOSUpdate {
 		
 		.PARAMETER Path
 		Optional directory path to download the BIOS file.
+
+		.PARAMETER ForceDownload
+		Force download the BIOS update even if the file already exists in the given path.
 		
 		.OUTPUTS
 		Path to file if successful
@@ -543,7 +562,11 @@ function Download-DellBIOSUpdate {
 		
 		[Parameter(Mandatory=$false, ParameterSetName = 'SKU')]
 		[Parameter(Mandatory=$false, ParameterSetName = 'BIOSObject')]
-		[string] $Path
+		[string] $Path,
+
+		[Parameter(Mandatory=$false, ParameterSetName = 'SKU')]
+		[Parameter(Mandatory=$false, ParameterSetName = 'BIOSObject')]
+		[string] $ForceDownload
 	)
 	
 	$NewestBIOSAvailable = $BIOSObject
@@ -556,7 +579,7 @@ function Download-DellBIOSUpdate {
 				$NewestBIOSAvailable = Check-DellBIOSUpdate -Verbose:$VerbosePreference
 			}
 		} catch {
-			Write-Error $_
+			Write-Error "Error checking Dell BIOS updates: $($_.Exception.Message)"
 			throw
 		}
 	}
@@ -584,7 +607,7 @@ function Download-DellBIOSUpdate {
 			throw
 		}
 		$DellBIOSDLFilePath = "$DellBIOSDLPath\$BIOSFile"
-		if ((Test-Path $DellBIOSDLFilePath)) {
+		if ((Test-Path $DellBIOSDLFilePath) -and -Not $ForceDownload) {
 			Write-Host "Latest BIOS available: [$($NewestBIOSAvailable.BIOSVersion)]. [$DellBIOSDLFilePath] already exists, not re-downloading"
 		} else {
 			Write-Host "Latest BIOS available: [$($NewestBIOSAvailable.BIOSVersion)]. Downloading [$DownloadURI] to [$DellBIOSDLFilePath]"
@@ -613,6 +636,9 @@ function Install-DellBIOSUpdate {
 		
 		.PARAMETER LogDir
 		Optional directory for logging from BIOS Dell Update Package
+
+		.PARAMETER ForceDownload
+		Force download the BIOS update even if the file already exists in the given path.
 				
 		.OUTPUTS
 		Exit code from BIOS Dell Update Package if successful
@@ -624,7 +650,9 @@ function Install-DellBIOSUpdate {
 	param(
 		[string] $BIOSPassword,
 		
-		[string] $LogDir
+		[string] $LogDir,
+
+		[switch] $ForceDownload
 	)
 	
 	Write-Verbose "Checking for Dell BIOS updates"
@@ -632,7 +660,7 @@ function Install-DellBIOSUpdate {
 	try {
 		$NewestBIOSAvailable = Check-DellBIOSUpdate -Verbose:$VerbosePreference
 	} catch {
-		Write-Error $_
+		Write-Error "Error checking Dell BIOS updates: $($_.Exception.Message)"
 		return -1
 	}
 	
@@ -641,7 +669,7 @@ function Install-DellBIOSUpdate {
 		try {
 			$DellBIOSDLFilePath = Download-DellBIOSUpdate -BIOSObject $NewestBIOSAvailable -Verbose:$VerbosePreference
 		} catch {
-			Write-Error $_
+			Write-Error "Error downloading Dell BIOS update: $($_.Exception.Message)"
 			return -2
 		}
 		
@@ -674,7 +702,7 @@ function Install-DellBIOSUpdate {
 				return -3
 			}
 		} catch {
-			Write-Error $_
+			Write-Error "Error running BIOS update package: $($_.Exception.Message)"
 			return -3
 		}
 	} else {
@@ -683,8 +711,7 @@ function Install-DellBIOSUpdate {
 	
 	return $exitCode
 }
-
-# -- END FUNCTIONS --
+# -- END HELPER FUNCTIONS --
 
 # Main code
 $_scriptName = split-path $PSCommandPath -Leaf	
@@ -704,7 +731,7 @@ if (-Not [string]::IsNullOrEmpty($LogDir)) {
 if (-Not [string]::IsNullOrEmpty($TempDir)) {
 	$script:_TEMPDIR = $TempDir
 } else {
-	$script:_TEMPDIR = "${env:TEMP}\$_scriptName"
+	$script:_TEMPDIR = "${env:TEMP}\DellBIOSUpdate"
 }
 
 # Initialize cached objects
@@ -713,44 +740,146 @@ $script:_CachedBIOSUpdates = @{}
 $script:_CachedModelIndexes = @{}
 
 $Params = @{}
-If ($LogLevel -gt 0) {
-	$Params.Add("Verbose", $true)
-}
 
-if ($Check -Or $PSCmdlet.ParameterSetName -eq 'Check') {
-	try {
-		if ($LogLevel -gt 0) {
-			Write-Host "Calling Check-DellBIOSUpdate"
+if ($InputCSV -ne $null -or $SKU -ne $null) {
+	# Download or Check with SKUs
+	if ($InputCSV -ne $null) {
+		try {
+			Write-Verbose "Importing CSV [$InputCSV]"
+			$rows = Import-CSV $InputCSV
+			if (($rows | where {[string]::IsNullOrWhiteSpace($_.SKU)} | Measure-Object).Count -gt 0) {
+				Write-Error "One or more rows in CSV [$InputCSV] have empty SKU values"
+				throw
+			}
+		} catch {
+			Write-Error "Error importing CSV [$InputCSV]: $($_.Exception.Message)"
+			$exitCode = -4
 		}
-		if (Check-DellBIOSUpdate @Params) {
-			$exitCode = 1
+	} else {
+		# SKU parameter given, create rows for each SKU
+		$rows = foreach ($s in $SKU) {
+			[PSCustomObject]@{SKU = $s}
+		}
+	}
+	if ($rows.Count -eq 0) {
+		Write-Error "No SKUs found to check or download"
+		$exitCode = -4
+	}
+
+	$errorCount = 0
+	$rows = $rows | Group-Object -Property SKU
+	$outputRows = @()
+	foreach ($row in $rows) {
+		$row = $row.Group | Select-Object -First 1
+		$Params['SKU'] = $row.SKU
+		$output = @{}
+		if ($Download) {
+			try {
+				if (-Not [string]::IsNullOrWhitespace($row.Path)) {
+					$Params.Add('Path', $row.Path)
+				}
+				if ($ForceDownload) {
+					$Params.Add("ForceDownload", $true)
+				}
+				Write-Verbose "Calling Download-DellBIOSUpdate with params $($Params | ConvertTo-Json)"
+				$DellBIOSDLFilePath = Download-DellBIOSUpdate @Params
+				if ([string]::IsNullOrEmpty($DellBIOSDLFilePath)) {
+					Write-Verbose "No BIOS Update available for SKU [$($row.SKU)]"
+				} else {
+					Write-Verbose "BIOS Update for SKU [$($row.SKU)] available at [$DellBIOSDLFilePath]"
+				}
+				$output = @{
+					SKU = $row.SKU
+					DownloadedPath = $DellBIOSDLFilePath
+					Error = $null
+				}
+			} catch {
+				Write-Error "Error downloading BIOS update for SKU [$($row.SKU)]: $($_.Exception.Message)"
+				$errorCount++
+				$output = @{
+					SKU = $row.SKU
+					DownloadedPath = $null
+					Error = $true
+				}
+			}
+			$outputRows += $output
 		} else {
-			$exitCode = 0
+			try {
+				Write-Verbose "Calling Check-DellBIOSUpdate for SKU [$($row.SKU)]"
+				if (Check-DellBIOSUpdate @Params) {
+					$output = @{
+						SKU = $row.SKU
+						UpdateAvailable = $true
+						Error = $null
+					}
+				} else {
+					$output = @{
+						SKU = $row.SKU
+						UpdateAvailable = $false
+						Error = $null
+					}
+				}
+			} catch {
+				Write-Error "Error checking Dell BIOS updates for [$($row.SKU)]: $($_.Exception.Message)"
+				$errorCount++
+				$output = @{
+					SKU = $row.SKU
+					UpdateAvailable = $null
+					Error = $true
+				}
+			}
+			$outputRows += $output
 		}
-	} catch {
-		Write-Error $_
+	}
+	Write-Verbose "Checked $($rows.Count) SKUs"
+	if ($errorCount -gt 0) {
+		Write-Error "$errorCount errors occurred while checking or downloading BIOS updates"
 		$exitCode = -9
+	}
+	if ($OutputCSV -ne $null) {
+		if ($outputRows.Count -eq 0) {
+			Write-Error "No results to export to CSV [$OutputCSV]"
+			$exitCode = -9
+		} else {
+			try {
+				Write-Verbose "Exporting results to CSV [$OutputCSV]"
+				$outputRows | Export-Csv -Path $OutputCSV -NoTypeInformation -Force
+			} catch {
+				Write-Error "Error exporting results to CSV [$OutputCSV]: $($_.Exception.Message)"
+				$exitCode = -9
+			}
+		}
 	}
 } elseif ($Install) {
 	$doInstall = $true
 	#Make sure device is actually a Dell.
-	$PCInfo = Get-CimInstance -Class Win32_ComputerSystem -Property Manufacturer
-	if (-Not ($PCInfo.Manufacturer -like "Dell*" -OR $PCInfo.Manufacturer -like "Alienware*")) {
-		Write-Error "Not a Dell system. Aborting install."
-		$exitCode = -2
+	try {
+		$PCInfo = Get-CimInstance -Class Win32_ComputerSystem -Property Manufacturer
+		if (-Not ($PCInfo.Manufacturer -like "Dell*" -OR $PCInfo.Manufacturer -like "Alienware*")) {
+			Write-Error "Not a Dell system. Aborting install."
+			$exitCode = -2
+			$doInstall = $false
+		}
+	} catch {
+		Write-Error "Error getting system manufacturer: $($_.Exception.Message)"
+		$exitCode = -10
 		$doInstall = $false
 	}
-
 	if (-Not $SkipPowerCheck) {
-		Add-Type -Assembly System.Windows.Forms
-		$PowerStatus = [System.Windows.Forms.SystemInformation]::PowerStatus
-		if ($PowerStatus.PowerLineStatus -eq "Offline") {
-			Write-Error "AC Power may be disconnected. Aborting install."
-			$exitCode = -3
+		try {
+			Add-Type -Assembly System.Windows.Forms
+			$PowerStatus = [System.Windows.Forms.SystemInformation]::PowerStatus
+			if ($PowerStatus.PowerLineStatus -eq "Offline") {
+				Write-Error "AC Power may be disconnected. Aborting install."
+				$exitCode = -3
+				$doInstall = $false
+			}
+		} catch {
+			Write-Error "Error checking power status: $($_.Exception.Message)"
+			$exitCode = -10
 			$doInstall = $false
 		}
 	}
-
 	if ($doInstall) {
 		if (-Not [string]::IsNullOrEmpty($BIOSPassword)) {
 			$Params.Add("BIOSPassword", $BIOSPassword)
@@ -758,115 +887,69 @@ if ($Check -Or $PSCmdlet.ParameterSetName -eq 'Check') {
 		if (-Not [string]::IsNullOrEmpty($LogDir)) {
 			$Params.Add("LogDir", $LogDir)
 		}
-		try {
-			if ($LogLevel -gt 0) {
-				Write-Host "Calling Install-DellBIOSUpdate"
-			}
+		if ($ForceDownload) {
+			$Params.Add("ForceDownload", $true)
+		}
+		try {			
+			Write-Verbose "Calling Install-DellBIOSUpdate"
 			$exitCode = Install-DellBIOSUpdate @Params
-			if ($LogLevel -gt 0) {
-				Write-Host "Install-DellBIOSUpdate returned exit code [$exitCode]"
-			}
+			Write-Verbose "Install-DellBIOSUpdate returned exit code [$exitCode]"
 			# 0 - Success, 2 - Restart required, 6 - Rebooting
 			if ($exitCode -in 2,6) {
 				$exitCode = 3010
 			}
 		} catch {
-			Write-Error $_
+			Write-Error "Error installing Dell BIOS update: $($_.Exception.Message)"
 			$exitCode = -9
 		}
 	}
 } elseif ($Download) {
-	#Make sure device is actually a Dell.
-	$PCInfo = Get-CimInstance -Class Win32_ComputerSystem -Property Manufacturer
-	if (-Not ($PCInfo.Manufacturer -like "Dell*" -OR $PCInfo.Manufacturer -like "Alienware*")) {
-		Write-Error "Not a Dell system. Aborting download."
-		$exitCode = -2
-	} else {
+	$doDownload = $true
+	try {
+		#Make sure device is actually a Dell.
+		$PCInfo = Get-CimInstance -Class Win32_ComputerSystem -Property Manufacturer
+		if (-Not ($PCInfo.Manufacturer -like "Dell*" -OR $PCInfo.Manufacturer -like "Alienware*")) {
+			Write-Error "Not a Dell system. Aborting download."
+			$exitCode = -2
+			$doDownload = $false
+		}
+	} catch {
+		Write-Error "Error getting system manufacturer: $($_.Exception.Message)"
+		$exitCode = -10
+		$doDownload = $false
+	}
+	if ($doDownload) {
 		try {
 			if (-Not [string]::IsNullOrWhitespace($Path)) {
 				$Params.Add('Path', $Path)
 			}
-			if ($LogLevel -gt 0) {
-				Write-Host "Calling Download-DellBIOSUpdate with params $($Params | ConvertTo-Json)"
-			}
+			Write-Verbose "Calling Download-DellBIOSUpdate with params $($Params | ConvertTo-Json)"			
 			$DellBIOSDLFilePath = Download-DellBIOSUpdate @Params
-			if (-Not $LogLevel) {
-				if ([string]::IsNullOrEmpty($DellBIOSDLFilePath)) {
-					Write-Host "No BIOS Update available for this system"
-				} else {
-					Write-Host "BIOS Update downloaded to [$DellBIOSDLFilePath]"
-				}
+			if ([string]::IsNullOrEmpty($DellBIOSDLFilePath)) {
+				Write-Verbose "No BIOS Update available for this system"
+			} else {
+				Write-Verbose "BIOS Update downloaded to [$DellBIOSDLFilePath]"
 			}
 		} catch {
-			Write-Error $_
+			Write-Error "Error downloading BIOS update: $($_.Exception.Message)"
 			$exitCode = -9
 		}
 	}
-} elseif (-Not [string]::IsNullOrEmpty($DownloadSKU)) {
-	try {
-		$Params.Add('SKU', $DownloadSKU)
-		if (-Not [string]::IsNullOrWhitespace($Path)) {
-			$Params.Add('Path', $Path)
-		}
-		if ($LogLevel -gt 0) {
-			Write-Host "Calling Download-DellBIOSUpdate with params $($Params | ConvertTo-Json)"
-		}
-		$DellBIOSDLFilePath = Download-DellBIOSUpdate @Params
-		if (-Not $LogLevel) {
-			if ([string]::IsNullOrEmpty($DellBIOSDLFilePath)) {
-				Write-Host "No BIOS Update available for SKU [$DownloadSKU]"
-			} else {
-				Write-Host "BIOS Update for SKU [$DownloadSKU] available at [$DellBIOSDLFilePath]"
-			}
-		}
-	} catch {
-		Write-Error $_
-		$exitCode = -9
-	}
-} elseif (-Not [string]::IsNullOrEmpty($DownloadCSV)) {
-	$SKUs = $null
-	try {
-		$SKUs = Import-CSV $DownloadCSV
-	} catch {
-		Write-Error $_
-		$exitCode = -4
-	}
-	$errorCount = 0
-	foreach ($row in $SKUs) {
-		try {
-			$Params['SKU'] = $row.SKU
-			if (-Not [string]::IsNullOrWhitespace($row.Path)) {
-				$Params['Path'] = $row.Path
-			}
-			if ($LogLevel -gt 0) {
-				Write-Host "Calling Download-DellBIOSUpdate with params $($Params | ConvertTo-Json)"
-			}
-			$DellBIOSDLFilePath = Download-DellBIOSUpdate @Params
-			if (-Not $LogLevel) {
-				if ([string]::IsNullOrEmpty($DellBIOSDLFilePath)) {
-					Write-Host "No BIOS Update available for SKU [$($row.SKU)]"
-				} else {
-					Write-Host "BIOS Update for SKU [$($row.SKU)] available at [$DellBIOSDLFilePath]"
-				}
-			}
-		} catch {
-			Write-Error $_
-			$errorCount++
-		}
-	}
-	if ($errorCount -eq 0) {
-		$exitCode = 0
-	} else {
-		$exitCode = -9
-	}
 } else {
-	# Should never get here
-	Write-Error "Invalid or unknown script parameters"
+	try {
+		Write-Verbose "Calling Check-DellBIOSUpdate for this system"
+		if (Check-DellBIOSUpdate @Params) {
+			$exitCode = 1
+		} else {
+			$exitCode = 0
+		}
+	} catch {
+		Write-Error "Error checking Dell BIOS updates for this system: $($_.Exception.Message)"
+		$exitCode = -9
+	}
 }
 
-if ($LogLevel -gt 0) {
-	Write-Host "Returning exit code: $exitCode"
-}
+Write-Verbose "Returning exit code: $exitCode"
 Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
 
 [System.Environment]::Exit($exitCode)
